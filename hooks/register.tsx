@@ -16,7 +16,6 @@ import { thumbnail } from './thumb'
 
 type Theme = { id: string; label: string; scope: string; enabled: boolean }
 type Preview = { kind: 'loading' } | { kind: 'svg'; source: string; isRemote: boolean } | { kind: 'none' }
-type Filter = 'all' | 'installed'
 type Show = {
   themes: Theme[]
   self?: { id: string; scope: string }
@@ -24,14 +23,15 @@ type Show = {
   catalogNote: string
   // every plugin installed, a terminal theme's too
   plugins: string[]
-  // the pane's shelf: the desktop app's themes or the terminal's
-  shelf: Kind
+  // the pane's shelf: every theme, the desktop app's or the terminal's
+  shelf: Kind | 'all'
+  // the pane shows only the themes installed here
+  onlyInstalled: boolean
   note: string
   busy: boolean
   isOpen: boolean
   page: number
   query: string
-  filter: Filter
   confirm?: string
   previews: Record<string, Preview>
   scene?: { pluginId: string; command: string; args: string; at: number }
@@ -444,8 +444,8 @@ function shown(st: Show) {
   const installed = new Set(st.plugins)
   return st.catalog.filter(
     e =>
-      e.kind === st.shelf &&
-      (st.filter === 'all' || installed.has(e.pluginId)) &&
+      (st.shelf === 'all' || e.kind === st.shelf) &&
+      (!st.onlyInstalled || installed.has(e.pluginId)) &&
       (!q || `${e.name} ${e.author} ${e.description}`.toLowerCase().includes(q)),
   )
 }
@@ -465,13 +465,13 @@ export const register: Register = on => {
     catalog: [],
     catalogNote: '',
     plugins: [],
-    shelf: 'desktop',
+    shelf: 'all',
+    onlyInstalled: false,
     note: '',
     busy: false,
     isOpen: false,
     page: 0,
     query: '',
-    filter: 'all',
     previews: {},
   }
 
@@ -721,43 +721,32 @@ export const register: Register = on => {
       )
     }
 
-    const count = (kind: Kind) => st.catalog.filter(e => e.kind === kind).length
-    const toShelf = (kind: Kind) => () => {
-      st.shelf = kind
-      st.page = 0
-      st.confirm = undefined
-      $.ui.invalidate('ui.render')
-    }
-    const here = count(st.shelf)
+    const count = (shelf: Kind | 'all') => st.catalog.filter(e => shelf === 'all' || e.kind === shelf).length
+    const tab = (shelf: Kind | 'all', name: string) => (
+      <Button
+        key={`shelf-${shelf}`}
+        label={`${st.shelf === shelf ? '● ' : ''}${name} (${count(shelf)})`}
+        onPress={() => {
+          st.shelf = shelf
+          st.page = 0
+          st.confirm = undefined
+          $.ui.invalidate('ui.render')
+        }}
+      />
+    )
 
     return (
       <Box flexDirection="column" gap="md" padding="sm">
         <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
-          <Button
-            key="shelf-desktop"
-            label={st.shelf === 'desktop' ? `● Desktop (${count('desktop')})` : `Desktop (${count('desktop')})`}
-            onPress={toShelf('desktop')}
-          />
-          <Button
-            key="shelf-terminal"
-            label={st.shelf === 'terminal' ? `● Terminal (${count('terminal')})` : `Terminal (${count('terminal')})`}
-            onPress={toShelf('terminal')}
-          />
+          {tab('all', 'All')}
+          {tab('desktop', 'Desktop')}
+          {tab('terminal', 'Terminal')}
           <Text dimColor>|</Text>
           <Button
-            key="filter-all"
-            label={st.filter === 'all' ? `● All (${here})` : `All (${here})`}
-            onPress={() => {
-              st.filter = 'all'
-              st.page = 0
-              $.ui.invalidate('ui.render')
-            }}
-          />
-          <Button
             key="filter-installed"
-            label={st.filter === 'installed' ? '● Installed' : 'Installed'}
+            label={st.onlyInstalled ? '● Installed' : 'Installed'}
             onPress={() => {
-              st.filter = 'installed'
+              st.onlyInstalled = !st.onlyInstalled
               st.page = 0
               $.ui.invalidate('ui.render')
             }}
@@ -788,7 +777,7 @@ export const register: Register = on => {
               <Text weight="semibold">{entry.name}</Text>
               <Text dimColor>{`${entry.isOfficial ? 'Anthropic' : entry.author}${
                 entry.appearance && entry.appearance !== 'both' ? ` · ${entry.appearance}` : ''
-              }`}</Text>
+              }${entry.kind === 'terminal' ? ' · terminal' : ''}`}</Text>
             </Box>
             {picture(entry)}
             <Text dimColor wrap="wrap" maxLines={3}>
