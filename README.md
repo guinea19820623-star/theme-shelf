@@ -7,6 +7,7 @@ Keep one Claude Code desktop theme on at a time, and switch between them without
 - **Themes ▾** above the prompt lists the theme plugins you have installed. Pick one, and every other theme plugin is turned off and the one you picked comes up in the same session, usually within 10 to 30 seconds. **Off** turns them all off.
 - **Remove** in the same list: tick the themes you no longer want, and **Yes** uninstalls them with their saved settings. Nothing goes before that Yes, and a theme removed can be installed again later (Browse lists most of them).
 - **Browse** opens a pane with the desktop themes listed on [buildwithclaude.com/themes](https://buildwithclaude.com/themes): previews, search, an **Installed** filter, and an **Install** button that says whose code it installs and asks before it does anything. A theme you have already shows **Use** instead.
+- **Terminal** in the same pane: the terminal themes of the same page, colors for Claude Code in a terminal rather than for this app. **Install** works the same way and turns no desktop theme off; then start `claude` in a terminal and pick the theme with `/theme`. A theme its author installs by hand (copying a file into `~/.claude/themes`, for one) says so and links to its repo instead.
 - **Marketplace ↗** opens [buildwithclaude.com](https://buildwithclaude.com) in your browser, for everything else the site lists.
 - `/theme-shelf` opens the pane too.
 
@@ -53,6 +54,7 @@ Tested in the Claude desktop app on Windows 11.
 - 輸入框上方的 **Themes ▾**：列出已安裝的主題外掛，點一個就停用其他主題、換上它（通常 10～30 秒），**Off** 全部關掉。
 - 同一排的 **Remove**：勾選要下架的主題，按 **Yes** 才移除（連同它存的設定），之後想要可以再裝回來（大多數在 Browse 裡找得到）。
 - **Browse**：打開側邊面板，看 buildwithclaude.com 上的桌面主題（預覽、搜尋、只看已安裝），**Install** 會先說明要安裝誰的程式碼，確認後才安裝；已經有的主題顯示 **Use**。
+- 面板裡的 **Terminal**：同一頁的終端機主題，換的是在終端機裡跑的 Claude Code 的顏色，不是這個 app。**Install** 一樣先問再裝，而且不會關掉桌面主題；裝好後在終端機啟動 `claude`，用 `/theme` 選它。作者要手動安裝的（例如把檔案複製到 `~/.claude/themes`）會註明，並連到它的倉庫。
 - **Marketplace ↗**：用瀏覽器打開 buildwithclaude.com。
 - 輸入 `/theme-shelf` 也能打開面板。
 

@@ -79,7 +79,26 @@ const CATALOG = [
     description: 'Runs more than it says.',
     install: ['/plugin marketplace add someone/sneaky&calc', '/plugin install sneaky@sneaky'],
   },
+  // a terminal theme with no install of a plugin and no repository to send anyone to: left out
   { slug: 'mono', name: 'Mono', kind: 'terminal', install: ['/theme mono'] },
+  {
+    slug: 'dracula',
+    name: 'Dracula',
+    author: 'matcra587',
+    repo: 'matcra587/claude-themes',
+    kind: 'terminal',
+    description: 'Dark terminal colors.',
+    install: ['/plugin marketplace add matcra587/claude-themes', '/plugin install dracula@claude-themes'],
+  },
+  {
+    slug: 'by-hand',
+    name: 'By Hand',
+    author: 'someone',
+    repo: 'someone/by-hand',
+    kind: 'terminal',
+    description: 'Copied into the themes folder.',
+    install: ['mkdir -p ~/.claude/themes && curl -fsSL https://example.com/t.json -o ~/.claude/themes/t.json'],
+  },
 ]
 
 const KOI_COMMAND = { name: 'custom-theme', description: 'Pick a theme', source: 'plugin', plugin: 'theme-examples' }
@@ -144,9 +163,20 @@ const world = async ($: any, on: any, listedOver?: any[], commandsListed: any[] 
   return { ran, commands, store, clock }
 }
 
-test('the catalog keeps desktop themes and turns their slash commands into steps', () => {
+test('the catalog keeps desktop and terminal themes and turns their slash commands into steps', () => {
   const list = parseCatalog(CATALOG)
-  expect(list.map(e => e.slug)).toEqual(['aurora-curtains', 'taiwan-magpie', 'neon-city', 'koi-mosaic', 'theme-shelf'])
+  expect(list.map(e => e.slug)).toEqual([
+    'aurora-curtains',
+    'taiwan-magpie',
+    'neon-city',
+    'koi-mosaic',
+    'theme-shelf',
+    'dracula',
+    'by-hand',
+  ])
+  expect(list.find(e => e.slug === 'dracula')).toMatchObject({ kind: 'terminal', pluginId: 'dracula@claude-themes' })
+  // a shell command is never a step: the theme is installed by hand from its repository
+  expect(list.find(e => e.slug === 'by-hand')).toMatchObject({ kind: 'terminal', pluginId: '', steps: [] })
   const koi = list.find(e => e.slug === 'koi-mosaic')!
   expect(koi.pluginId).toBe('theme-examples@claude-plugins-official')
   expect(koi.scene).toBe('custom-theme koi-mosaic')
@@ -411,4 +441,44 @@ test('a scene installed fresh waits for its command to be listed, then picks it'
   await w.clock.advance(10000)
   expect(w.commands).toEqual(['custom-theme koi-mosaic'])
   await ui.unmount()
+})
+
+test('the Terminal shelf lists terminal themes, installs one after asking and turns no desktop theme off', async ($, on) => {
+  const w = await world($, on)
+  const ui = await $.ui.mount(PANE)
+  expect(JSON.stringify(await ui.drawn())).not.toContain('Dracula')
+  await ui.press({ key: 'shelf-terminal' })
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('Terminal (2)')
+  expect(drawn).toContain('All (2)')
+  expect(drawn).toContain('Installed by hand: its repo shows how.')
+  expect(drawn).not.toContain('Aurora Curtains')
+  await ui.press({ key: 'install-dracula' })
+  expect(JSON.stringify(await ui.drawn())).toContain('picked there with /theme')
+  await ui.press({ key: 'yes-dracula' })
+  expect(w.ran).toContain(`${EXE} plugin marketplace add matcra587/claude-themes`)
+  expect(w.ran).toContain(`${EXE} plugin install dracula@claude-themes --scope user`)
+  expect(w.ran.some(r => r.includes('plugin disable'))).toBe(false)
+  expect(JSON.stringify(await ui.drawn())).toContain('Dracula is installed: in a terminal, start claude and pick it with /theme.')
+  await ui.unmount()
+})
+
+test('an installed terminal theme is shown as installed and never joins the band', async ($, on) => {
+  await world($, on, [
+    { id: 'aurora-curtains-theme@aurora-curtains-theme', scope: 'user', enabled: true, readFromFolder: '/p/aurora' },
+    { id: 'dracula@claude-themes', scope: 'user', enabled: true, installPath: '/p/dracula' },
+    { id: 'theme-shelf@theme-shelf', scope: 'user', enabled: true, readFromFolder: '/p/self' },
+  ])
+  const band = await $.ui.mount(BAND)
+  await band.press({ key: 'shelf' })
+  expect(await band.find({ key: 'switch-dracula@claude-themes' } as any)).toBeUndefined()
+  expect(await band.find({ key: 'switch-aurora-curtains-theme@aurora-curtains-theme' } as any)).toBeDefined()
+  await band.unmount()
+  const pane = await $.ui.mount(PANE)
+  await pane.press({ key: 'shelf-terminal' })
+  await pane.press({ key: 'filter-installed' })
+  const drawn = JSON.stringify(await pane.drawn())
+  expect(drawn).toContain('Installed: pick it with /theme in a terminal.')
+  expect(drawn).not.toContain('By Hand')
+  await pane.unmount()
 })

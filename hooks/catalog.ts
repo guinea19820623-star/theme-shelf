@@ -7,7 +7,12 @@ export const SITE = 'https://buildwithclaude.com'
 // One install step: a marketplace to add, a plugin to install, or a command of the theme's own to run once it is on.
 export type Step = { kind: 'marketplace'; source: string } | { kind: 'install'; id: string } | { kind: 'command'; command: string }
 
+// desktop: a theme for the desktop app, drawn by the plugin; terminal: colors for Claude Code in a terminal, picked
+// there with /theme
+export type Kind = 'desktop' | 'terminal'
+
 export type Entry = {
+  kind: Kind
   slug: string
   name: string
   author: string
@@ -16,7 +21,7 @@ export type Entry = {
   appearance: string
   isOfficial: boolean
   preview: string
-  // the plugin this entry is: the last one its steps install
+  // the plugin this entry is: the last one its steps install; empty for a terminal theme installed by hand
   pluginId: string
   steps: Step[]
   // the command that picks this entry's scene in a plugin of several, without the slash
@@ -70,30 +75,37 @@ export function stepsOf(install: readonly string[]): Step[] | undefined {
   return steps
 }
 
-// The desktop themes of the catalog, in its order; an entry that installs no plugin, or not safely, is left out.
+// The desktop and terminal themes of the catalog, in its order. A desktop theme that installs no plugin, or not
+// safely, is left out; a terminal theme like that stays, to be installed by hand from its own page (some copy a file
+// into ~/.claude/themes, some show how in their repository).
 export function parseCatalog(data: unknown): Entry[] {
   const list = Array.isArray(data) ? (data as Raw[]) : []
   const out: Entry[] = []
   for (const raw of list) {
-    if (str(raw.kind) !== 'desktop') {
+    const kind = str(raw.kind)
+    if (kind !== 'desktop' && kind !== 'terminal') {
       continue
     }
     const install = Array.isArray(raw.install) ? raw.install.filter((l): l is string => typeof l === 'string') : []
-    const steps = stepsOf(install)
-    if (!steps) {
+    let steps = stepsOf(install)
+    let installs = (steps ?? []).filter((s): s is Extract<Step, { kind: 'install' }> => s.kind === 'install')
+    if (kind === 'terminal' && (!steps || installs.length === 0)) {
+      steps = []
+      installs = []
+    } else if (!steps || installs.length === 0) {
       continue
     }
-    const installs = steps.filter((s): s is Extract<Step, { kind: 'install' }> => s.kind === 'install')
     const last = installs[installs.length - 1]
-    if (!last) {
+    if (kind === 'terminal' && !last && !str(raw.repo)) {
       continue
     }
     const preview = str(raw.preview)
     const repo = str(raw.repo)
     const scene = steps.find((s): s is Extract<Step, { kind: 'command' }> => s.kind === 'command')?.command
     out.push({
-      slug: str(raw.slug) || last.id,
-      name: str(raw.name) || last.id,
+      kind,
+      slug: str(raw.slug) || last?.id || str(raw.repo),
+      name: str(raw.name) || last?.id || str(raw.repo),
       author: str(raw.author),
       // the repository is a marketplace source too, when an install has to add it
       repo: SOURCE.test(repo) ? repo : '',
@@ -101,7 +113,7 @@ export function parseCatalog(data: unknown): Entry[] {
       appearance: str(raw.appearance),
       isOfficial: raw.official === true,
       preview: preview.startsWith('/') ? `${SITE}${preview}` : preview,
-      pluginId: last.id,
+      pluginId: last?.id ?? '',
       steps,
       ...(scene ? { scene } : {}),
     })

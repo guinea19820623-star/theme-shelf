@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 import { CATALOG_URL, SITE, cut, nameOf, parseCatalog } from './catalog'
-import type { Entry } from './catalog'
+import type { Entry, Kind } from './catalog'
 import { thumbnail } from './thumb'
 
 // Theme Shelf: keeps one desktop theme on at a time and switches between them in the same session.
@@ -10,7 +10,9 @@ import { thumbnail } from './thumb'
 // installs the chosen one again. The app has no /reload-plugins for a session, but it reloads the session's plugins
 // some seconds after an install changes, and installing an installed plugin turns it on: so the chosen theme loads
 // and draws itself, its settings kept. "Off" turns them all off and installs this plugin again, for the same reload.
-// "Browse" opens a pane with the themes of buildwithclaude.com: previews, and an Install that asks first.
+// "Browse" opens a pane with the themes of buildwithclaude.com: previews, and an Install that asks first. Its Desktop
+// shelf holds the desktop app's themes; its Terminal shelf holds the colors of Claude Code in a terminal, which install
+// the same way and are picked there with /theme, so they never join the band's switching.
 
 type Theme = { id: string; label: string; scope: string; enabled: boolean }
 type Preview = { kind: 'loading' } | { kind: 'svg'; source: string; isRemote: boolean } | { kind: 'none' }
@@ -20,6 +22,10 @@ type Show = {
   self?: { id: string; scope: string }
   catalog: Entry[]
   catalogNote: string
+  // every plugin installed, a terminal theme's too
+  plugins: string[]
+  // the pane's shelf: the desktop app's themes or the terminal's
+  shelf: Kind
   note: string
   busy: boolean
   isOpen: boolean
@@ -110,6 +116,9 @@ async function scan($: EngineInterface, st: Show) {
     return
   }
   const found: Theme[] = []
+  const all: string[] = []
+  // a terminal theme is a plugin as well, but not one the band switches
+  const desktop = st.catalog.filter(e => e.kind === 'desktop')
   for (const p of JSON.parse(r.stdout.slice(at)) as Listed[]) {
     if (!p.id) {
       continue
@@ -118,11 +127,13 @@ async function scan($: EngineInterface, st: Show) {
       st.self = { id: p.id, scope: p.scope ?? 'user' }
       continue
     }
-    if (await isTheme($, p, st.catalog)) {
-      found.push({ id: p.id, label: nameOf(p.id, st.catalog), scope: p.scope ?? 'user', enabled: p.enabled === true })
+    all.push(p.id)
+    if (await isTheme($, p, desktop)) {
+      found.push({ id: p.id, label: nameOf(p.id, desktop), scope: p.scope ?? 'user', enabled: p.enabled === true })
     }
   }
   st.themes = found
+  st.plugins = all
   await log($, `found ${found.length} themes: ${found.map(t => `${t.id}${t.enabled ? ' (on)' : ''}`).join(', ')}`)
   $.ui.invalidate('ui.render')
 }
@@ -286,7 +297,9 @@ async function install($: EngineInterface, st: Show, entry: Entry) {
   await log($, `--- install ${entry.slug} (${entry.pluginId})`)
 
   await scan($, st)
-  await others($, st, entry.pluginId)
+  if (entry.kind === 'desktop') {
+    await others($, st, entry.pluginId)
+  }
   let ok = true
   for (const step of entry.steps) {
     if (step.kind === 'marketplace') {
@@ -305,14 +318,18 @@ async function install($: EngineInterface, st: Show, entry: Entry) {
       break
     }
   }
-  if (ok && entry.scene) {
+  if (ok && entry.kind === 'desktop' && entry.scene) {
     sceneLater(st, entry.pluginId, entry.scene, await $.clock.now())
     watchScene($, st)
   }
 
   st.busy = false
   await scan($, st)
-  st.note = ok ? `${entry.name} is installed and appears in 10 to 30 seconds.` : `${entry.name} did not install.`
+  st.note = !ok
+    ? `${entry.name} did not install.`
+    : entry.kind === 'terminal'
+      ? `${entry.name} is installed: in a terminal, start claude and pick it with /theme.`
+      : `${entry.name} is installed and appears in 10 to 30 seconds.`
   $.ui.invalidate('ui.render')
 }
 
@@ -424,9 +441,10 @@ async function loadPreview($: EngineInterface, st: Show, entry: Entry) {
 
 function shown(st: Show) {
   const q = st.query.toLowerCase()
-  const installed = new Set(st.themes.map(t => t.id))
+  const installed = new Set(st.plugins)
   return st.catalog.filter(
     e =>
+      e.kind === st.shelf &&
       (st.filter === 'all' || installed.has(e.pluginId)) &&
       (!q || `${e.name} ${e.author} ${e.description}`.toLowerCase().includes(q)),
   )
@@ -446,6 +464,8 @@ export const register: Register = on => {
     themes: [],
     catalog: [],
     catalogNote: '',
+    plugins: [],
+    shelf: 'desktop',
     note: '',
     busy: false,
     isOpen: false,
@@ -461,7 +481,7 @@ export const register: Register = on => {
       await loadCatalog($, st)
       await scan($, st)
     })()
-    await $.command.register({ name: 'theme-shelf', description: 'Browse desktop themes and switch between them' })
+    await $.command.register({ name: 'theme-shelf', description: 'Browse desktop and terminal themes, and switch desktop ones' })
     return next(e)
   })
 
@@ -635,13 +655,17 @@ export const register: Register = on => {
 
     const actions = (entry: Entry) => {
       const theme = installed.get(entry.pluginId)
+      const isTerminal = entry.kind === 'terminal'
+      if (isTerminal && !entry.pluginId) {
+        return <Text dimColor>Installed by hand: its repo shows how.</Text>
+      }
       if (st.confirm === entry.slug) {
         return (
           <Box flexDirection="column" gap="xs">
             <Text>
               {`This installs ${entry.isOfficial ? "Anthropic's" : `${entry.author}'s`} code from ${
                 entry.repo ? `github.com/${entry.repo}` : entry.pluginId
-              } and turns it on.`}
+              }${isTerminal ? ': colors for Claude Code in a terminal, picked there with /theme.' : ' and turns it on.'}`}
             </Text>
             <Box flexDirection="row" gap="sm">
               <Button key={`yes-${entry.slug}`} label="Install now" onPress={() => void install($, st, entry)} />
@@ -656,6 +680,9 @@ export const register: Register = on => {
             </Box>
           </Box>
         )
+      }
+      if (isTerminal && st.plugins.includes(entry.pluginId)) {
+        return <Text dimColor>Installed: pick it with /theme in a terminal.</Text>
       }
       if (theme) {
         const isOn = theme.enabled && !entry.scene
@@ -694,12 +721,32 @@ export const register: Register = on => {
       )
     }
 
+    const count = (kind: Kind) => st.catalog.filter(e => e.kind === kind).length
+    const toShelf = (kind: Kind) => () => {
+      st.shelf = kind
+      st.page = 0
+      st.confirm = undefined
+      $.ui.invalidate('ui.render')
+    }
+    const here = count(st.shelf)
+
     return (
       <Box flexDirection="column" gap="md" padding="sm">
         <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
           <Button
+            key="shelf-desktop"
+            label={st.shelf === 'desktop' ? `● Desktop (${count('desktop')})` : `Desktop (${count('desktop')})`}
+            onPress={toShelf('desktop')}
+          />
+          <Button
+            key="shelf-terminal"
+            label={st.shelf === 'terminal' ? `● Terminal (${count('terminal')})` : `Terminal (${count('terminal')})`}
+            onPress={toShelf('terminal')}
+          />
+          <Text dimColor>|</Text>
+          <Button
             key="filter-all"
-            label={st.filter === 'all' ? `● All (${st.catalog.length})` : `All (${st.catalog.length})`}
+            label={st.filter === 'all' ? `● All (${here})` : `All (${here})`}
             onPress={() => {
               st.filter = 'all'
               st.page = 0
@@ -727,6 +774,12 @@ export const register: Register = on => {
             }}
           />
         </Box>
+        {st.shelf === 'terminal' ? (
+          <Text dimColor wrap="wrap">
+            Terminal themes color Claude Code in a terminal, not this app: install one here, then start claude in a
+            terminal and pick it with /theme.
+          </Text>
+        ) : null}
         {st.note ? <Text dimColor>{st.note}</Text> : null}
         {st.catalogNote ? <Text dimColor>{st.catalogNote}</Text> : null}
         {page.map(entry => (
