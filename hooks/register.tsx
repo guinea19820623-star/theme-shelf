@@ -23,6 +23,10 @@ type Show = {
   catalogNote: string
   // every plugin installed, a terminal theme's too
   plugins: string[]
+  // the terminal themes of the catalog installed here: never switched, but Remove lists them
+  extras: Theme[]
+  // the pane's Install question: whether the marketplace the theme adds has its name taken here already
+  check?: { slug: string; isDone: boolean; clash?: Clash }
   // the pane's shelf: every theme, the desktop app's or the terminal's
   shelf: Kind | 'all'
   // the pane shows only the themes installed here
@@ -40,10 +44,15 @@ type Show = {
   // whether this load of the plugin has read the catalog from the site for the pane
   isFresh?: boolean
 }
+// A marketplace as `claude plugin marketplace list` names it, and where it comes from.
+type Market = { name: string; source: string; isLocal: boolean }
+// A marketplace name this computer already gives another source, and the plugins installed from that one.
+type Clash = { market: string; holder: string; users: string[] }
 type Listed = { id?: string; scope?: string; enabled?: boolean; installPath?: string; readFromFolder?: string }
 type Ran = { exitCode: number | null; stdout: string; stderr: string }
 
 const SELF = 'theme-shelf'
+const OFFICIAL = 'claude-plugins-official'
 const PANE = 'theme-shelf'
 const PER_PAGE = 6
 const DAY = 24 * 60 * 60 * 1000
@@ -116,6 +125,7 @@ async function scan($: EngineInterface, st: Show) {
     return
   }
   const found: Theme[] = []
+  const extras: Theme[] = []
   const all: string[] = []
   // a terminal theme is a plugin as well, but not one the band switches
   const desktop = st.catalog.filter(e => e.kind === 'desktop')
@@ -130,9 +140,13 @@ async function scan($: EngineInterface, st: Show) {
     all.push(p.id)
     if (await isTheme($, p, desktop)) {
       found.push({ id: p.id, label: nameOf(p.id, desktop), scope: p.scope ?? 'user', enabled: p.enabled === true })
+    } else if (st.catalog.some(e => e.kind === 'terminal' && e.pluginId === p.id)) {
+      const terminal = st.catalog.filter(e => e.kind === 'terminal')
+      extras.push({ id: p.id, label: `${nameOf(p.id, terminal)} (terminal)`, scope: p.scope ?? 'user', enabled: p.enabled === true })
     }
   }
   st.themes = found
+  st.extras = extras
   st.plugins = all
   await log($, `found ${found.length} themes: ${found.map(t => `${t.id}${t.enabled ? ' (on)' : ''}`).join(', ')}`)
   $.ui.invalidate('ui.render')
@@ -285,18 +299,104 @@ async function switchTo($: EngineInterface, st: Show, picked: Theme | null, scen
   $.ui.invalidate('ui.render')
 }
 
-// A catalog entry not installed yet: its marketplace added, its plugins installed, the others turned off.
-async function install($: EngineInterface, st: Show, entry: Entry) {
+// The marketplaces this computer knows, or undefined when the list cannot be read.
+async function markets($: EngineInterface): Promise<Market[] | undefined> {
+  const r = await cli($, ['plugin', 'marketplace', 'list', '--json'])
+  const at = r.stdout.indexOf('[')
+  if (r.exitCode !== 0 || at < 0) {
+    await log($, `marketplace list failed: exit ${r.exitCode} ${brief(r.stderr || r.stdout)}`)
+    return undefined
+  }
+  try {
+    const raw = JSON.parse(r.stdout.slice(at)) as { name?: unknown; source?: unknown; repo?: unknown; url?: unknown; path?: unknown }[]
+    return raw.flatMap(m =>
+      typeof m.name === 'string'
+        ? [
+            {
+              name: m.name,
+              source: [m.repo, m.url, m.path, m.source].find((v): v is string => typeof v === 'string') ?? '',
+              isLocal: m.source === 'directory' || m.source === 'file',
+            },
+          ]
+        : [],
+    )
+  } catch {
+    return undefined
+  }
+}
+
+const marketOf = (id: string) => id.split('@')[1] ?? ''
+// "https://github.com/Owner/Repo.git" and "owner/repo" are one source
+const sourceKey = (source: string) =>
+  source.trim().toLowerCase().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/+$/, '')
+
+// Two authors may give their marketplaces one name, and a computer holds one marketplace of a name: the second is
+// never added, and its plugins never install. The marketplace an entry adds, when another source has its name here.
+function clashOf(entry: Entry, known: readonly Market[], plugins: readonly string[]): Clash | undefined {
+  const add = entry.steps.find((s): s is Extract<Entry['steps'][number], { kind: 'marketplace' }> => s.kind === 'marketplace')
+  const market = marketOf(entry.pluginId)
+  const there = known.find(m => m.name === market)
+  if (!add || !market || !there || sourceKey(there.source) === sourceKey(add.source)) {
+    return undefined
+  }
+  return { market, holder: there.source, users: plugins.filter(id => marketOf(id) === market) }
+}
+
+function clashText(st: Show, entry: Entry, clash: Clash) {
+  const taken = `${entry.name} comes from a marketplace named ${clash.market}, a name ${clash.holder} already has here`
+  if (clash.users.length === 0) {
+    return `${taken}, with nothing installed from it. Replace and install takes that one away first.`
+  }
+  const names = clash.users.map(id => [...st.themes, ...st.extras].find(t => t.id === id)?.label ?? id.split('@')[0])
+  return `${taken}, for ${names.join(', ')}. Remove ${names.length > 1 ? 'them' : 'it'} first to install ${entry.name}.`
+}
+
+// The pane's Install question asks this before anything is installed.
+async function checkFor($: EngineInterface, st: Show, entry: Entry) {
+  await scan($, st)
+  const known = await markets($)
+  if (st.check?.slug !== entry.slug) {
+    return
+  }
+  st.check = { slug: entry.slug, isDone: true, ...(known ? { clash: clashOf(entry, known, st.plugins) } : {}) }
+  $.ui.invalidate('ui.render')
+}
+
+// A catalog entry not installed yet: its marketplace added, its plugins installed, the others turned off. A
+// marketplace whose name another source has here stops it, unless nothing is installed from that one and the
+// question's Replace was pressed: then that one is taken away first.
+async function install($: EngineInterface, st: Show, entry: Entry, replace = false) {
   if (st.busy) {
     return
   }
   st.busy = true
   st.confirm = undefined
+  st.check = undefined
   st.note = `Installing ${entry.name}...`
   $.ui.invalidate('ui.render')
   await log($, `--- install ${entry.slug} (${entry.pluginId})`)
 
   await scan($, st)
+  const known = await markets($)
+  const clash = known ? clashOf(entry, known, st.plugins) : undefined
+  if (clash && (clash.users.length > 0 || !replace)) {
+    st.busy = false
+    st.check = { slug: entry.slug, isDone: true, clash }
+    st.confirm = entry.slug
+    st.note = ''
+    await log($, `clash: ${clash.market} is ${clash.holder}'s, used by ${clash.users.join(', ') || 'nothing'}`)
+    $.ui.invalidate('ui.render')
+    return
+  }
+  if (clash) {
+    const r = await run($, ['plugin', 'marketplace', 'remove', clash.market])
+    if (r.exitCode !== 0) {
+      st.busy = false
+      st.note = `${entry.name} did not install: the marketplace ${clash.market} could not be taken away.`
+      $.ui.invalidate('ui.render')
+      return
+    }
+  }
   if (entry.kind === 'desktop') {
     await others($, st, entry.pluginId)
   }
@@ -350,25 +450,45 @@ async function removeThemes($: EngineInterface, st: Show, ids: readonly string[]
   const gone: string[] = []
   const failed: string[] = []
   let wasOn = false
+  const left: string[] = []
   for (const id of ids) {
-    const t = st.themes.find(x => x.id === id)
+    const desktop = st.themes.find(x => x.id === id)
+    const t = desktop ?? st.extras.find(x => x.id === id)
     if (!t) {
       continue
     }
-    wasOn ||= t.enabled
+    wasOn ||= desktop?.enabled === true
     const r = await run($, ['plugin', 'uninstall', t.id, '--scope', t.scope])
     ;(r.exitCode === 0 ? gone : failed).push(t.label)
+    if (r.exitCode === 0) {
+      left.push(marketOf(t.id))
+    }
   }
   if (wasOn && gone.length > 0) {
     await $.theme.clear().catch(() => undefined)
   }
 
-  st.busy = false
+  // a marketplace with nothing installed from it any more goes too, so its name is free for another author's; never
+  // Anthropic's own, this plugin's, or a folder on this computer
   await scan($, st)
+  const emptied: string[] = []
+  const known = left.length ? await markets($) : undefined
+  for (const market of new Set(left)) {
+    const m = known?.find(x => x.name === market)
+    if (!m || m.isLocal || market === OFFICIAL || market === marketOf(st.self?.id ?? '') || st.plugins.some(id => marketOf(id) === market)) {
+      continue
+    }
+    const r = await run($, ['plugin', 'marketplace', 'remove', market])
+    if (r.exitCode === 0) {
+      emptied.push(market)
+    }
+  }
+
+  st.busy = false
   const note = failed.length
     ? `Could not remove ${failed.join(', ')}.`
     : gone.length
-      ? `Removed ${gone.join(', ')}.`
+      ? `Removed ${gone.join(', ')}${emptied.length ? `, and the marketplace${emptied.length > 1 ? 's' : ''} ${emptied.join(', ')} left empty` : ''}.`
       : 'Nothing to remove.'
   st.note = note
   $.ui.invalidate('ui.render')
@@ -465,6 +585,7 @@ export const register: Register = on => {
     catalog: [],
     catalogNote: '',
     plugins: [],
+    extras: [],
     shelf: 'all',
     onlyInstalled: false,
     note: '',
@@ -546,7 +667,7 @@ export const register: Register = on => {
               />
             ))}
             <Button key="switch-off" label="Off" onPress={() => void switchTo($, st, null)} />
-            {st.themes.length > 0 ? (
+            {st.themes.length + st.extras.length > 0 ? (
               <Button
                 key="remove"
                 label="Remove"
@@ -564,7 +685,8 @@ export const register: Register = on => {
 
     // Remove: a check box on each theme, then a question that names them, and only Yes uninstalls
     function removeRows() {
-      const picked = st.themes.filter(t => removing!.picked.includes(t.id))
+      const removable = [...st.themes, ...st.extras]
+      const picked = removable.filter(t => removing!.picked.includes(t.id))
       const cancel = () => {
         st.removing = undefined
         $.ui.invalidate('ui.render')
@@ -573,7 +695,7 @@ export const register: Register = on => {
         return (
           <Box flexDirection="column" gap="sm">
             <Text>
-              {`Remove ${picked.map(t => t.label).join(', ')}? Each is uninstalled with its saved settings, and can be installed again later.`}
+              {`Remove ${picked.map(t => t.label).join(', ')}? Each is uninstalled with its saved settings, and can be installed again later. A marketplace left with nothing in it goes too.`}
             </Text>
             <Box flexDirection="row" gap="md">
               <Button
@@ -591,7 +713,7 @@ export const register: Register = on => {
         <Box flexDirection="column" gap="sm">
           <Text dimColor>Pick the themes to remove.</Text>
           <Box flexDirection="row" flexWrap="wrap" gap="md">
-            {st.themes.map(t => {
+            {removable.map(t => {
               const isPicked = removing!.picked.includes(t.id)
               return (
                 <Button
@@ -660,6 +782,8 @@ export const register: Register = on => {
         return <Text dimColor>Installed by hand: its repo shows how.</Text>
       }
       if (st.confirm === entry.slug) {
+        const check = st.check?.slug === entry.slug ? st.check : undefined
+        const clash = check?.clash
         return (
           <Box flexDirection="column" gap="xs">
             <Text>
@@ -667,13 +791,20 @@ export const register: Register = on => {
                 entry.repo ? `github.com/${entry.repo}` : entry.pluginId
               }${isTerminal ? ': colors for Claude Code in a terminal, picked there with /theme.' : ' and turns it on.'}`}
             </Text>
+            {check && !check.isDone ? <Text dimColor>Checking its marketplace name...</Text> : null}
+            {clash ? <Text wrap="wrap">{clashText(st, entry, clash)}</Text> : null}
             <Box flexDirection="row" gap="sm">
-              <Button key={`yes-${entry.slug}`} label="Install now" onPress={() => void install($, st, entry)} />
+              {!clash ? (
+                <Button key={`yes-${entry.slug}`} label="Install now" onPress={() => void install($, st, entry)} />
+              ) : clash.users.length === 0 ? (
+                <Button key={`replace-${entry.slug}`} label="Replace and install" onPress={() => void install($, st, entry, true)} />
+              ) : null}
               <Button
                 key={`no-${entry.slug}`}
                 label="Cancel"
                 onPress={() => {
                   st.confirm = undefined
+                  st.check = undefined
                   $.ui.invalidate('ui.render')
                 }}
               />
@@ -700,7 +831,9 @@ export const register: Register = on => {
           label="Install"
           onPress={() => {
             st.confirm = entry.slug
+            st.check = { slug: entry.slug, isDone: false }
             $.ui.invalidate('ui.render')
+            void checkFor($, st, entry)
           }}
         />
       )

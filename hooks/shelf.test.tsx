@@ -103,7 +103,7 @@ const CATALOG = [
 
 const KOI_COMMAND = { name: 'custom-theme', description: 'Pick a theme', source: 'plugin', plugin: 'theme-examples' }
 
-const world = async ($: any, on: any, listedOver?: any[], commandsListed: any[] = []) => {
+const world = async ($: any, on: any, listedOver?: any[], commandsListed: any[] = [], marketsListed: any[] = []) => {
   const ran: string[] = []
   const commands: string[] = []
   const store = new Map<string, unknown>()
@@ -148,7 +148,19 @@ const world = async ($: any, on: any, listedOver?: any[], commandsListed: any[] 
   on('process.run', (_: unknown, e: any) => {
     const args = e.argv.slice(1).join(' ')
     ran.push(`${e.argv[0]} ${args}`)
-    return { value: { exitCode: 0, stdout: args === 'plugin list --json' ? JSON.stringify(listed) : 'ok', stderr: '' } }
+    // an uninstalled plugin is no longer listed
+    const gone = /^plugin uninstall (\S+)/.exec(args)?.[1]
+    const at = gone ? listed.findIndex(p => p.id === gone) : -1
+    if (at >= 0) {
+      listed.splice(at, 1)
+    }
+    const stdout =
+      args === 'plugin list --json'
+        ? JSON.stringify(listed)
+        : args === 'plugin marketplace list --json'
+          ? JSON.stringify(marketsListed)
+          : 'ok'
+    return { value: { exitCode: 0, stdout, stderr: '' } }
   })
   // the engine hands paths on as the platform spells them: compare them as /p/...
   on('fs.read', (_: unknown, e: any) => {
@@ -501,5 +513,99 @@ test('All holds desktop and terminal themes together, and Installed narrows any 
   expect(drawn).not.toContain('Dracula')
   await ui.press({ key: 'filter-installed' })
   expect(JSON.stringify(await ui.drawn())).toContain('Dracula')
+  await ui.unmount()
+})
+
+// whirlwin's marketplace is named claude-themes too: one name, another source
+const WHIRLWIN = { name: 'claude-themes', source: 'github', repo: 'whirlwin/claude-themes' }
+
+test('Install says when the marketplace name is taken by an empty marketplace, and Replace takes that one away first', async ($, on) => {
+  const w = await world($, on, undefined, [], [WHIRLWIN])
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'shelf-terminal' })
+  await ui.press({ key: 'install-dracula' })
+  await w.clock.settle()
+  const asked = JSON.stringify(await ui.drawn())
+  expect(asked).toContain('a marketplace named claude-themes, a name whirlwin/claude-themes already has here')
+  expect(asked).toContain('Replace and install takes that one away first.')
+  expect(await ui.find({ key: 'yes-dracula' } as any)).toBeUndefined()
+  expect(w.ran.some(r => r.includes('marketplace remove'))).toBe(false)
+  await ui.press({ key: 'replace-dracula' })
+  const remove = w.ran.indexOf(`${EXE} plugin marketplace remove claude-themes`)
+  const add = w.ran.indexOf(`${EXE} plugin marketplace add matcra587/claude-themes`)
+  expect(remove).toBeGreaterThan(-1)
+  expect(add).toBeGreaterThan(remove)
+  expect(w.ran).toContain(`${EXE} plugin install dracula@claude-themes --scope user`)
+  await ui.unmount()
+})
+
+test('a taken name still in use names its themes, offers no install and runs nothing', async ($, on) => {
+  const w = await world(
+    $,
+    on,
+    [
+      { id: 'aurora-curtains-theme@aurora-curtains-theme', scope: 'user', enabled: true, readFromFolder: '/p/aurora' },
+      { id: 'halloween@claude-themes', scope: 'user', enabled: true, installPath: '/p/halloween' },
+      { id: 'theme-shelf@theme-shelf', scope: 'user', enabled: true, readFromFolder: '/p/self' },
+    ],
+    [],
+    [WHIRLWIN],
+  )
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'shelf-terminal' })
+  await ui.press({ key: 'install-dracula' })
+  await w.clock.settle()
+  expect(await ui.find({ key: 'yes-dracula' } as any)).toBeUndefined()
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('for halloween. Remove it first to install Dracula.')
+  expect(await ui.find({ key: 'replace-dracula' } as any)).toBeUndefined()
+  expect(w.ran.some(r => r.includes('marketplace remove') || r.includes('plugin install') || r.includes('marketplace add'))).toBe(false)
+  await ui.unmount()
+})
+
+test('the same source under another spelling is no clash', async ($, on) => {
+  const w = await world($, on, undefined, [], [{ name: 'claude-themes', source: 'github', repo: 'Matcra587/Claude-Themes' }])
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key: 'shelf-terminal' })
+  await ui.press({ key: 'install-dracula' })
+  await w.clock.settle()
+  expect(await ui.find({ key: 'yes-dracula' } as any)).toBeDefined()
+  await ui.press({ key: 'yes-dracula' })
+  expect(w.ran).toContain(`${EXE} plugin install dracula@claude-themes --scope user`)
+  expect(w.ran.some(r => r.includes('marketplace remove'))).toBe(false)
+  await ui.unmount()
+})
+
+test("Remove lists terminal themes too, and takes away a marketplace left empty, never a folder or Anthropic's", async ($, on) => {
+  const w = await world(
+    $,
+    on,
+    [
+      { id: 'aurora-curtains-theme@aurora-curtains-theme', scope: 'user', enabled: true, readFromFolder: '/p/aurora' },
+      { id: 'taiwan-magpie-theme@taiwan-magpie-theme', scope: 'user', enabled: false, installPath: '/p/magpie' },
+      { id: 'dracula@claude-themes', scope: 'user', enabled: true, installPath: '/p/dracula' },
+      { id: 'theme-shelf@theme-shelf', scope: 'user', enabled: true, readFromFolder: '/p/self' },
+    ],
+    [],
+    [
+      { name: 'claude-themes', source: 'github', repo: 'matcra587/claude-themes' },
+      { name: 'taiwan-magpie-theme', source: 'directory', path: 'C:/themes/magpie' },
+      { name: 'aurora-curtains-theme', source: 'github', repo: 'someone/aurora' },
+    ],
+  )
+  const ui = await $.ui.mount(BAND)
+  await ui.press({ key: 'shelf' })
+  await ui.press({ key: 'remove' })
+  await ui.press({ key: 'pick-dracula@claude-themes' })
+  await ui.press({ key: 'pick-taiwan-magpie-theme@taiwan-magpie-theme' })
+  await ui.press({ key: 'remove-next' })
+  expect(JSON.stringify(await ui.drawn())).toContain('A marketplace left with nothing in it goes too.')
+  await ui.press({ key: 'remove-yes' })
+  expect(w.ran).toContain(`${EXE} plugin uninstall dracula@claude-themes --scope user`)
+  expect(w.ran).toContain(`${EXE} plugin marketplace remove claude-themes`)
+  // a folder on this computer stays a marketplace
+  expect(w.ran.some(r => r.includes('marketplace remove taiwan-magpie-theme'))).toBe(false)
+  expect(w.ran.some(r => r.includes('marketplace remove aurora'))).toBe(false)
+  expect(JSON.stringify(await ui.drawn())).toContain('and the marketplace claude-themes left empty.')
   await ui.unmount()
 })
