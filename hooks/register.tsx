@@ -25,6 +25,8 @@ type Show = {
   plugins: string[]
   // the terminal themes of the catalog installed here: never switched, but Remove lists them
   extras: Theme[]
+  // the terminal theme whose Installed was pressed: its card says how to pick it
+  hint?: string
   // the pane's Install question: whether the marketplace the theme adds has its name taken here already
   check?: { slug: string; isDone: boolean; clash?: Clash }
   // the pane's shelf: every theme, the desktop app's or the terminal's
@@ -148,7 +150,12 @@ async function scan($: EngineInterface, st: Show) {
   st.themes = found
   st.extras = extras
   st.plugins = all
-  await log($, `found ${found.length} themes: ${found.map(t => `${t.id}${t.enabled ? ' (on)' : ''}`).join(', ')}`)
+  await log(
+    $,
+    `found ${found.length} themes: ${found.map(t => `${t.id}${t.enabled ? ' (on)' : ''}`).join(', ')}${
+      extras.length ? `; terminal: ${extras.map(t => t.id).join(', ')}` : ''
+    }`,
+  )
   $.ui.invalidate('ui.render')
 }
 
@@ -813,7 +820,17 @@ export const register: Register = on => {
         )
       }
       if (isTerminal && st.plugins.includes(entry.pluginId)) {
-        return <Text dimColor>Installed: pick it with /theme in a terminal.</Text>
+        // nothing to switch here: it is picked in a terminal, and a press says how
+        return (
+          <Button
+            key={`installed-${entry.slug}`}
+            label="Installed"
+            onPress={() => {
+              st.hint = st.hint === entry.slug ? undefined : entry.slug
+              $.ui.invalidate('ui.render')
+            }}
+          />
+        )
       }
       if (theme) {
         const isOn = theme.enabled && !entry.scene
@@ -921,6 +938,9 @@ export const register: Register = on => {
               {entry.preview ? <Link key={`see-${entry.slug}`} href={entry.preview} label="Preview ↗" /> : null}
               {entry.repo ? <Link key={`repo-${entry.slug}`} href={`https://github.com/${entry.repo}`} label="Repo ↗" /> : null}
             </Box>
+            {st.hint === entry.slug ? (
+              <Text dimColor wrap="wrap">Start claude in a terminal and pick it with /theme.</Text>
+            ) : null}
           </Box>
         ))}
         {list.length === 0 && !st.catalogNote ? <Text dimColor>No theme matches.</Text> : null}

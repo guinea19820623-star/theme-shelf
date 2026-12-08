@@ -494,8 +494,12 @@ test('an installed terminal theme is shown as installed and never joins the band
   await pane.press({ key: 'shelf-terminal' })
   await pane.press({ key: 'filter-installed' })
   const drawn = JSON.stringify(await pane.drawn())
-  expect(drawn).toContain('Installed: pick it with /theme in a terminal.')
+  expect(await pane.find({ key: 'installed-dracula' } as any)).toBeDefined()
+  expect(await pane.find({ key: 'install-dracula' } as any)).toBeUndefined()
   expect(drawn).not.toContain('By Hand')
+  expect(drawn).not.toContain('Start claude in a terminal and pick it')
+  await pane.press({ key: 'installed-dracula' })
+  expect(JSON.stringify(await pane.drawn())).toContain('Start claude in a terminal and pick it with /theme.')
   await pane.unmount()
 })
 

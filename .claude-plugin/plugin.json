@@ -1,6 +1,6 @@
 {
   "name": "theme-shelf",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "主題書架：一次只開一個桌面主題，在同一個對話裡切換；Browse 看 buildwithclaude.com 的主題預覽，確認後才安裝。One desktop theme at a time, switched in the same session: a Themes button lists your installed theme plugins, Browse shows the buildwithclaude.com themes with previews and installs one only after asking.",
   "author": {
     "name": "guinea19820623-star",
