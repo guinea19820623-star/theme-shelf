@@ -25,6 +25,10 @@ type Show = {
   plugins: string[]
   // the terminal themes of the catalog installed here: never switched, but Remove lists them
   extras: Theme[]
+  // the pane's Buttons are drawn anew, under new keys, each time the person scrolls after a press (see ui.scroll)
+  nav?: number
+  // a Button of the pane was pressed and may hold the page's focus
+  isHeld?: boolean
   // the terminal theme whose Installed was pressed: its card says how to pick it
   hint?: string
   // the pane's Install question: whether the marketplace the theme adds has its name taken here already
@@ -56,7 +60,7 @@ type Ran = { exitCode: number | null; stdout: string; stderr: string }
 const SELF = 'theme-shelf'
 const OFFICIAL = 'claude-plugins-official'
 const PANE = 'theme-shelf'
-const PER_PAGE = 6
+const PER_PAGE = 10
 const DAY = 24 * 60 * 60 * 1000
 // The biggest picture drawn from its own bytes: an Svg holds 131072 characters, base64 is 4 for 3.
 const MAX_BYTES = 96000
@@ -758,12 +762,31 @@ export const register: Register = on => {
     }
   })
 
+  // On the desktop app the Button pressed keeps the page's focus, and the pane, redrawn as the person scrolls,
+  // pulls back to it until a click elsewhere takes the focus away (12/09: a click on the scroll bar frees it). So
+  // the first scroll after a press draws the pane's Buttons anew under new keys: the one pressed is gone, and the
+  // focus with it, as that click would do.
+  on('ui.press', { requestId: PANE } as any, ($: EngineInterface, e: any, next: any) => {
+    st.isHeld = true
+    return next(e)
+  })
+  on('ui.scroll', { requestId: PANE } as any, ($: EngineInterface, e: any, next: any) => {
+    if (e.origin?.kind === 'person' && st.isHeld) {
+      st.isHeld = false
+      st.nav = (st.nav ?? 0) + 1
+      $.ui.invalidate('ui.render')
+    }
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => {
     if (e.surface !== 'desktop') {
       const { Text } = $.ui.resolve(e)
       return <Text dimColor>Theme Shelf draws its themes in the desktop app.</Text>
     }
     const { Box, Button, Input, Link, Svg, Text } = $.ui.resolve(e)
+    // a Button's key, new after each scroll that follows a press (see ui.scroll)
+    const k = (key: string) => (st.nav ? `${key}~${st.nav}` : key)
     if (!st.isFresh) {
       // a pane left open across a reload: it reads the site's latest once too, as a Browse press does
       st.isFresh = true
@@ -802,12 +825,12 @@ export const register: Register = on => {
             {clash ? <Text wrap="wrap">{clashText(st, entry, clash)}</Text> : null}
             <Box flexDirection="row" gap="sm">
               {!clash ? (
-                <Button key={`yes-${entry.slug}`} label="Install now" onPress={() => void install($, st, entry)} />
+                <Button key={k(`yes-${entry.slug}`)} label="Install now" onPress={() => void install($, st, entry)} />
               ) : clash.users.length === 0 ? (
-                <Button key={`replace-${entry.slug}`} label="Replace and install" onPress={() => void install($, st, entry, true)} />
+                <Button key={k(`replace-${entry.slug}`)} label="Replace and install" onPress={() => void install($, st, entry, true)} />
               ) : null}
               <Button
-                key={`no-${entry.slug}`}
+                key={k(`no-${entry.slug}`)}
                 label="Cancel"
                 onPress={() => {
                   st.confirm = undefined
@@ -823,7 +846,7 @@ export const register: Register = on => {
         // nothing to switch here: it is picked in a terminal, and a press says how
         return (
           <Button
-            key={`installed-${entry.slug}`}
+            key={k(`installed-${entry.slug}`)}
             label="Installed"
             onPress={() => {
               st.hint = st.hint === entry.slug ? undefined : entry.slug
@@ -836,7 +859,7 @@ export const register: Register = on => {
         const isOn = theme.enabled && !entry.scene
         return (
           <Button
-            key={`use-${entry.slug}`}
+            key={k(`use-${entry.slug}`)}
             label={isOn ? '● In use' : 'Use'}
             onPress={() => void switchTo($, st, theme, entry.scene)}
           />
@@ -844,7 +867,7 @@ export const register: Register = on => {
       }
       return (
         <Button
-          key={`install-${entry.slug}`}
+          key={k(`install-${entry.slug}`)}
           label="Install"
           onPress={() => {
             st.confirm = entry.slug
@@ -874,7 +897,7 @@ export const register: Register = on => {
     const count = (shelf: Kind | 'all') => st.catalog.filter(e => shelf === 'all' || e.kind === shelf).length
     const tab = (shelf: Kind | 'all', name: string) => (
       <Button
-        key={`shelf-${shelf}`}
+        key={k(`shelf-${shelf}`)}
         label={`${st.shelf === shelf ? '● ' : ''}${name} (${count(shelf)})`}
         onPress={() => {
           st.shelf = shelf
@@ -893,7 +916,7 @@ export const register: Register = on => {
           {tab('terminal', 'Terminal')}
           <Text dimColor>|</Text>
           <Button
-            key="filter-installed"
+            key={k("filter-installed")}
             label={st.onlyInstalled ? '● Installed' : 'Installed'}
             onPress={() => {
               st.onlyInstalled = !st.onlyInstalled
@@ -945,9 +968,9 @@ export const register: Register = on => {
         ))}
         {list.length === 0 && !st.catalogNote ? <Text dimColor>No theme matches.</Text> : null}
         <Box flexDirection="row" alignItems="center" gap="md">
-          <Button key="prev" label="‹ Prev" onPress={() => go(Math.max(0, st.page - 1))} />
+          <Button key={k("prev")} label="‹ Prev" onPress={() => go(Math.max(0, st.page - 1))} />
           <Text dimColor>{`Page ${st.page + 1} of ${pages}`}</Text>
-          <Button key="next" label="Next ›" onPress={() => go(Math.min(pages - 1, st.page + 1))} />
+          <Button key={k("next")} label="Next ›" onPress={() => go(Math.min(pages - 1, st.page + 1))} />
         </Box>
       </Box>
     )

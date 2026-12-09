@@ -8,6 +8,7 @@ Keep one Claude Code desktop theme on at a time, and switch between them without
 - **Remove** in the same list: tick the themes you no longer want, and **Yes** uninstalls them with their saved settings. Nothing goes before that Yes, and a theme removed can be installed again later (Browse lists most of them). Terminal themes are listed too, and a marketplace left with nothing installed from it goes with them, so its name is free again (never Anthropic's, or a folder on your computer).
 - **Browse** opens a pane with the desktop themes listed on [buildwithclaude.com/themes](https://buildwithclaude.com/themes): previews, search, an **Installed** filter, and an **Install** button that says whose code it installs and asks before it does anything. A theme you have already shows **Use** instead. Two authors sometimes give their marketplaces one name, and a computer holds only one marketplace of a name: the question says so, and when nothing is installed from the other one, **Replace and install** takes that one away first.
 - **All**, **Desktop** and **Terminal** at the top of the pane: every theme, or one kind. Terminal themes are colors for Claude Code in a terminal rather than for this app, marked *terminal* on their cards. **Install** works the same way and turns no desktop theme off; then start `claude` in a terminal and pick the theme with `/theme`. A theme its author installs by hand (copying a file into `~/.claude/themes`, for one) says so and links to its repo instead.
+- Ten themes a page. If the Browse pane snaps back while you scroll it, click its scroll bar once: the desktop app keeps the button you last pressed in view, and that click lets go of it. The shelf also lets go by itself at your first scroll after a press.
 - **Marketplace ↗** opens [buildwithclaude.com](https://buildwithclaude.com) in your browser, for everything else the site lists.
 - `/theme-shelf` opens the pane too.
 
@@ -55,6 +56,7 @@ Tested in the Claude desktop app on Windows 11.
 - 同一排的 **Remove**：勾選要下架的主題，按 **Yes** 才移除（連同它存的設定），之後想要可以再裝回來（大多數在 Browse 裡找得到）。終端機主題也列在這裡；移除後如果某個市集裡已經沒有任何外掛，會一起撤掉它的登記，名字空出來給別人（Anthropic 官方的和電腦裡的資料夾不會動）。
 - **Browse**：打開側邊面板，看 buildwithclaude.com 上的桌面主題（預覽、搜尋、只看已安裝），**Install** 會先說明要安裝誰的程式碼，確認後才安裝；已經有的主題顯示 **Use**。不同作者有時把市集取成同一個名字，而一台電腦同名的市集只能登記一個：安裝前會先說明，如果另一個市集裡沒有裝任何東西，可以按 **Replace and install** 先撤掉它再安裝。
 - 面板上方的 **All／Desktop／Terminal**：全部、桌面或終端機主題。終端機主題的卡片標著 *terminal*，換的是在終端機裡跑的 Claude Code 的顏色，不是這個 app。**Install** 一樣先問再裝，而且不會關掉桌面主題；裝好後在終端機啟動 `claude`，用 `/theme` 選它。作者要手動安裝的（例如把檔案複製到 `~/.claude/themes`）會註明，並連到它的倉庫。
+- 一頁 10 個。如果 Browse 面板滑動時會彈回去，請點一下旁邊的捲動條：桌面版會把剛按過的按鈕留在畫面裡，點一下捲動條就會放開。按過按鈕後第一次滑動時，書架也會自己放開。
 - **Marketplace ↗**：用瀏覽器打開 buildwithclaude.com。
 - 輸入 `/theme-shelf` 也能打開面板。
 
