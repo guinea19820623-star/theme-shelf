@@ -349,6 +349,25 @@ test('Cancel installs nothing', async ($, on) => {
   await ui.unmount()
 })
 
+test('Install shows that theme alone, and Cancel or All themes brings the list back on the same page', async ($, on) => {
+  await world($, on)
+  const ui = await $.ui.mount(PANE)
+  expect(JSON.stringify(await ui.drawn())).toContain('Dracula')
+  await ui.press({ key: 'install-neon-city' })
+  let drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).not.toContain('Dracula')
+  expect(drawn).toContain('Install now')
+  expect(await ui.find({ key: 'next' } as any)).toBeUndefined()
+  await ui.press({ key: 'no-neon-city' })
+  expect(JSON.stringify(await ui.drawn())).toContain('Dracula')
+  await ui.press({ key: 'install-neon-city' })
+  await ui.press({ key: 'back' })
+  drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('Dracula')
+  expect(drawn).not.toContain('Install now')
+  await ui.unmount()
+})
+
 test('a scene of the plugin that alone is on is picked by its own command, with no reload', async ($, on) => {
   const alone = [
     { id: 'theme-examples@claude-plugins-official', scope: 'user', enabled: true, installPath: '/p/examples' },

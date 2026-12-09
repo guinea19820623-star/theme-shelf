@@ -43,6 +43,9 @@ type Show = {
   page: number
   query: string
   confirm?: string
+  // the theme the pane shows alone, from its Install press until Cancel or Back: a press throws the pane
+  // somewhere in the desktop app, and a pane of one card has nowhere to throw it
+  alone?: string
   previews: Record<string, Preview>
   scene?: { pluginId: string; command: string; args: string; at: number }
   // the band's Remove: the themes picked to remove, and whether it is asking Yes or No
@@ -795,7 +798,11 @@ export const register: Register = on => {
     const list = shown(st)
     const pages = Math.max(1, Math.ceil(list.length / PER_PAGE))
     st.page = Math.min(st.page, pages - 1)
-    const page = list.slice(st.page * PER_PAGE, st.page * PER_PAGE + PER_PAGE)
+    const single = st.alone ? st.catalog.filter(e => e.slug === st.alone) : []
+    if (st.alone && single.length === 0) {
+      st.alone = undefined
+    }
+    const page = st.alone ? single : list.slice(st.page * PER_PAGE, st.page * PER_PAGE + PER_PAGE)
     for (const entry of page) {
       void loadPreview($, st, entry)
     }
@@ -833,6 +840,7 @@ export const register: Register = on => {
                 key={k(`no-${entry.slug}`)}
                 label="Cancel"
                 onPress={() => {
+                  st.alone = undefined
                   st.confirm = undefined
                   st.check = undefined
                   $.ui.invalidate('ui.render')
@@ -870,6 +878,7 @@ export const register: Register = on => {
           key={k(`install-${entry.slug}`)}
           label="Install"
           onPress={() => {
+            st.alone = entry.slug
             st.confirm = entry.slug
             st.check = { slug: entry.slug, isDone: false }
             $.ui.invalidate('ui.render')
@@ -910,6 +919,20 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column" gap="md" padding="sm">
+        {st.alone ? (
+          <Box flexDirection="row" alignItems="center" gap="sm">
+            <Button
+              key={k('back')}
+              label="‹ Back"
+              onPress={() => {
+                st.alone = undefined
+                st.confirm = undefined
+                st.check = undefined
+                $.ui.invalidate('ui.render')
+              }}
+            />
+          </Box>
+        ) : (
         <Box flexDirection="row" alignItems="center" gap="sm" flexWrap="wrap">
           {tab('all', 'All')}
           {tab('desktop', 'Desktop')}
@@ -936,7 +959,8 @@ export const register: Register = on => {
             }}
           />
         </Box>
-        {st.shelf === 'terminal' ? (
+        )}
+        {st.shelf === 'terminal' && !st.alone ? (
           <Text dimColor wrap="wrap">
             Terminal themes color Claude Code in a terminal, not this app: install one here, then start claude in a
             terminal and pick it with /theme.
@@ -967,11 +991,13 @@ export const register: Register = on => {
           </Box>
         ))}
         {list.length === 0 && !st.catalogNote ? <Text dimColor>No theme matches.</Text> : null}
+        {st.alone ? null : (
         <Box flexDirection="row" alignItems="center" gap="md">
           <Button key={k("prev")} label="‹ Prev" onPress={() => go(Math.max(0, st.page - 1))} />
           <Text dimColor>{`Page ${st.page + 1} of ${pages}`}</Text>
           <Button key={k("next")} label="Next ›" onPress={() => go(Math.min(pages - 1, st.page + 1))} />
         </Box>
+        )}
       </Box>
     )
   })
